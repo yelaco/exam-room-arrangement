@@ -18,7 +18,7 @@ COL_INDICES = {
     "Giới tính": 4,
 }
 
-# --- Hàm Hỗ Trợ (Không đổi) ---
+# --- Hàm Hỗ Trợ ---
 
 
 def detect_grade(file_name):
@@ -37,6 +37,21 @@ def get_sort_key(full_name):
     if len(parts) > 1:
         return f"{parts[-1]} {' '.join(parts[:-1])}"
     return full_name
+
+
+# HÀM: Khóa sắp xếp tự nhiên
+def natural_sort_key(s):
+    """
+    Hàm khóa sắp xếp tự nhiên (Natural Sort) để xử lý đúng thứ tự số học
+    (ví dụ: 6A1, 6A2, ... 6A10, 6A11).
+    """
+    if not isinstance(s, str):
+        return [s]
+    # Tách chuỗi thành các phần số và phi số
+    return [
+        int(text) if text.isdigit() else text.lower()
+        for text in re.split("([0-9]+)", s)
+    ]
 
 
 def load_students(selected_grades: List[int], folder: str):
@@ -110,7 +125,7 @@ def generate_summary_crosstab(master_roster_input):
     return df_summary
 
 
-# --- LOGIC PHÂN BỔ CÓ RÀNG BUỘC (Đã tối ưu) ---
+# --- LOGIC PHÂN BỔ CÓ RÀNG BUỘC (Không đổi) ---
 
 
 def allocate_students_with_constraint(students_list, all_seats, max_per_room):
@@ -187,6 +202,7 @@ def arrange_seating(
         grade = detect_grade(f)
         if grade in selected_grades:
             room_files.append((grade, f))
+
     room_files.sort(key=lambda x: (-x[0], os.path.basename(x[1]).lower()))
 
     room_capacities = {}
@@ -206,7 +222,7 @@ def arrange_seating(
     if not room_names:
         raise ValueError("Không tìm thấy phòng thi nào hợp lệ.")
 
-    # 2. XỬ LÝ PHÂN BỔ
+    # 2. XỬ LÝ PHÂN BỔ (Không đổi)
     if not mixed:
         final_assignments = []
         for grade in selected_grades:
@@ -250,44 +266,51 @@ def arrange_seating(
 
     master_roster = pd.DataFrame(final_assignments)
 
+    # BƯỚC 3A: Sắp xếp sơ bộ bằng tên (cho mục đích giữ trật tự tên trong phòng)
     master_roster["SortKey"] = master_roster["Họ tên"].apply(get_sort_key)
-    master_roster.sort_values(by=["ExamRoom", "SortKey"], inplace=True)
+    # master_roster.sort_values(by=["ExamRoom", "SortKey"], inplace=True) # **ĐÃ BỎ**
     master_roster.reset_index(drop=True, inplace=True)
 
-    # Đảm bảo SBD bắt đầu từ 0001
-    master_roster["SBD_Number"] = master_roster.index + 1
+    # BƯỚC 3B: Gán số phòng thi (Phòng 1, Phòng 2, ...)
+    unique_room_names_raw = list(master_roster["ExamRoom"].unique())
 
+    # Sắp xếp lại danh sách này bằng Natural Sort (6A1, 6A2, ..., 6A10)
+    unique_room_names_sorted = sorted(unique_room_names_raw, key=natural_sort_key)
+
+    # Tạo room_map: Phòng 1, Phòng 2, ...
+    room_map = {
+        room_name: i + 1 for i, room_name in enumerate(unique_room_names_sorted)
+    }
+
+    master_roster["Phòng thi"] = master_roster["ExamRoom"].map(room_map)
+
+    master_roster["Địa điểm"] = master_roster["ExamRoom"]
+    master_roster["Ghi chú"] = ""
+
+    # BƯỚC 3C: Sắp xếp theo số Phòng thi và theo Tên (SortKey)
+    # Đây là TRẬT TỰ CUỐI CÙNG cho SBD
+    master_roster.sort_values(by=["Phòng thi", "SortKey"], inplace=True)
+    master_roster.reset_index(drop=True, inplace=True)
+
+    # 🌟 BƯỚC 3D: Gán SBD (SBD phải được gán SAU khi sắp xếp theo Phòng thi)
+    master_roster["SBD_Number"] = master_roster.index + 1
     master_roster["SBD_Number_Str"] = master_roster["SBD_Number"].apply(
         lambda x: f"{x:04d}"
     )
     master_roster["SBD_Prefix"] = "PD"
 
-    unique_room_names = []
-    for file in room_files:
-        room_name = os.path.splitext(os.path.basename(file[1]))[0]
-        if room_name in room_names and room_name not in unique_room_names:
-            unique_room_names.append(room_name)
-
-    room_map = {room_name: i + 1 for i, room_name in enumerate(unique_room_names)}
-
-    master_roster["Phòng thi"] = master_roster["ExamRoom"].map(room_map)
-
-    # FIX: Bỏ tiền tố "LỚP " ở hàng dữ liệu
-    master_roster["Địa điểm"] = master_roster["ExamRoom"]
-    master_roster["Ghi chú"] = ""
-
-    master_roster.sort_values(by=["ExamRoom", "SBD_Number"], inplace=True)
-
+    # BƯỚC 3E: Hoàn thiện STT trong mỗi phòng (STT 1, 2, 3...)
     def add_room_stt(df):
         df["STT"] = range(1, len(df) + 1)
         return df
 
     master_roster = (
-        master_roster.groupby("ExamRoom", group_keys=False)
+        master_roster.groupby("Phòng thi", group_keys=False)
         .apply(add_room_stt)
         .reset_index(drop=True)
     )
 
+    # Sort lần cuối (Phòng thi -> STT)
     master_roster.sort_values(by=["Phòng thi", "STT"], inplace=True)
     master_roster.reset_index(drop=True, inplace=True)
 
@@ -301,7 +324,7 @@ def arrange_seating(
             OUTPUT_FOLDER,
             f"Danh_sach_phong_thi_theo_phong_Grade_{grade_str}_{mode_str}_max{MAX_CLASS_PER_ROOM}.xlsx",
         ),
-        unique_room_names,
+        unique_room_names_sorted,  # Dùng danh sách đã sắp xếp tự nhiên
         room_map,
     )
     # SỬ DỤNG OUTPUT_FOLDER
@@ -312,7 +335,7 @@ def arrange_seating(
     )
 
 
-# --- Các Hàm Xuất File (Đã FIX Sắp xếp Cột và Hàng) ---
+# --- Các Hàm Xuất File (Không đổi) ---
 
 
 def output_summary_sheet(writer, df_summary):
@@ -369,19 +392,22 @@ def output_theo_phong(master_roster, output_file, room_names, room_map):
         output_summary_sheet(writer, df_summary)
 
         # BƯỚC 2: Ghi các Sheet Phòng thi
-        for room_name in room_names:
-            room_df = df_temp[df_temp["ExamRoom"] == room_name].copy()
+        # Lặp qua danh sách tên phòng đã được sắp xếp tự nhiên
+        for room_name_raw in room_names:
+            room_df = df_temp[df_temp["ExamRoom"] == room_name_raw].copy()
 
             room_df.rename(columns={"Lớp_Gốc": "Lớp"}, inplace=True)
 
-            room_number = room_map.get(room_name)
+            room_number = room_map.get(room_name_raw)
 
             # Điều chỉnh header line để 'SBD' bao trọn 2 cột
             header_lines = [
                 ["Trường THCS Phúc Diễn"],
                 [""],
-                # Tiêu đề: LƯU Ý, tiêu đề này vẫn cần tiền tố "LỚP"
-                [f"DANH SÁCH PHÒNG THI {room_number:02d} - ĐỊA ĐIỂM: LỚP {room_name}"],
+                # SỬ DỤNG room_name_raw CHO ĐỊA ĐIỂM
+                [
+                    f"DANH SÁCH PHÒNG THI {room_number:02d} - ĐỊA ĐIỂM: LỚP {room_name_raw}"
+                ],
                 [""],
                 # Tiêu đề cột: SBD nằm trên 2 cột (Prefix và Number)
                 [
@@ -532,7 +558,7 @@ def get_user_input_options():
 
             grade = int(grade_input)
 
-            # 🌟 Giới hạn khối lớp
+            # Giới hạn khối lớp
             if grade in ALLOWED_GRADES:
                 if grade not in selected_grades:
                     selected_grades.append(grade)
