@@ -8,7 +8,6 @@ from datetime import datetime
 
 # --- Cấu hình ---
 INPUT_FOLDER_TEMP = "./tmp"
-# SỬ DỤNG HẰNG SỐ NÀY ĐỂ XÂY DỰNG ĐƯỜNG DẪN CUỐI CÙNG
 OUTPUT_BASE_DIR = "./output"
 FILE_PATTERN = "Danh_sach_phong_thi_*.xlsx"
 
@@ -29,11 +28,9 @@ HEADER_FONT_MEDIUM = Font(bold=True, size=12, name="Times New Roman")
 DATA_FONT_BOLD = Font(bold=True, size=11, name="Times New Roman")
 DATA_FONT = Font(size=11, name="Times New Roman")
 
-# 🌟 Cột rộng mới: Thay đổi áp dụng cho các sheet TỔNG HỢP và THEO PHÒNG
+# Cột rộng chung (sử dụng cho sheet 'Phòng XX' và làm tham chiếu)
 # Cột: STT | SBD PFX | SBD No. | Họ tên | Lớp | Ngày sinh | Giới tính | Phòng thi | Địa điểm | Ghi chú/Extra
 COMMON_COL_WIDTHS = [5, 5, 8, 35, 10, 10, 10, 10, 15, 10]
-# Họ tên (Index 3, cột D trong sheet 'Phòng XX'): 35
-# Ngày sinh (Index 5, cột F trong sheet 'Phòng XX'): 10
 
 
 def apply_common_formatting(ws, header_row, data_cols_count, merge_sbd=False):
@@ -62,13 +59,14 @@ def apply_common_formatting(ws, header_row, data_cols_count, merge_sbd=False):
             else:
                 cell.font = DATA_FONT
 
-                # Căn giữa cho cột STT, SBD, Giới tính, Phòng thi (Excel columns 1, 2, 3, 7, 8)
-                if col_index in [1, 2, 3, 7, 8]:
+                # 🌟 CẬP NHẬT CENTERING cho sheet "Theo Phòng" (Ngày sinh (6) đã được thêm)
+                # Căn giữa cho: STT(1), SBD PFX(2), SBD No.(3), Lớp(5), Ngày sinh(6), Giới tính(7), Phòng thi(8), Địa điểm(9)
+                if col_index in [1, 2, 3, 5, 6, 7, 8, 9]:
                     cell.alignment = CENTER_ALIGN
                 else:
-                    cell.alignment = LEFT_ALIGN
+                    cell.alignment = LEFT_ALIGN  # Họ tên (4), Ghi chú (10)
 
-    # 3. Xử lý Merge SBD
+    # 3. Xử lý Merge SBD (áp dụng cho sheet 'Phòng XX')
     if merge_sbd:
         ws.merge_cells(
             start_row=header_row, start_column=2, end_row=header_row, end_column=3
@@ -84,6 +82,7 @@ def format_phong_thi_roster(ws):
     HEADER_ROW_COUNT = 5
     data_cols_count = 10
 
+    # Kể từ lần chỉnh sửa này, apply_common_formatting sẽ tự động căn giữa "Lớp", "Ngày sinh", và "Địa điểm".
     apply_common_formatting(ws, HEADER_ROW_COUNT, data_cols_count, merge_sbd=True)
 
     for row_num in [1, 2, 3, 4]:
@@ -105,30 +104,34 @@ def format_phong_thi_roster(ws):
 def format_lop_roster(ws):
     """
     Định dạng cho các sheet Tên Lớp.
-    Cập nhật: Họ tên (Cột B) dài hơn (35), Ngày sinh (Cột D) ngắn hơn (10).
+    Đã sửa lỗi: Merge SBD và căn giữa Lớp, Phòng thi, Địa điểm.
     """
     HEADER_ROW_COUNT = 5
     data_cols_count = 10
-
-    # 🌟 Điều chỉnh chiều rộng cột B và D CỤ THỂ cho sheet theo lớp
-    # Cột Excel: A(STT) B(Họ tên) C(Lớp) D(Ngày sinh) E(Giới tính) ...
-    ws.column_dimensions["B"].width = 35  # Họ tên
-    ws.column_dimensions["D"].width = 10  # Ngày sinh
-
-    # Đảm bảo các cột khác vẫn có chiều rộng chung
-    ws.column_dimensions["A"].width = 5
-    ws.column_dimensions["C"].width = 10
-    ws.column_dimensions["E"].width = 10
-    ws.column_dimensions["F"].width = 10
-    ws.column_dimensions["G"].width = 15
-    ws.column_dimensions["H"].width = 10
-    ws.column_dimensions["I"].width = 10
-    ws.column_dimensions["J"].width = 10
-
-    # Áp dụng định dạng chung (Font, Border, Alignment)
-    # Vì đã set width thủ công, nên không gọi apply_common_formatting để tránh ghi đè width,
-    # thay vào đó, copy phần styling từ apply_common_formatting.
     max_row = ws.max_row
+
+    # 1. Cập nhật chiều rộng cột cho "theo_lop"
+    # Cột Excel: A(STT) B(Họ tên) C(Lớp) D(Ngày sinh) E(Giới tính) F(SBD PFX) G(SBD NUM) H(Phòng thi) I(Địa điểm) J(Ghi chú)
+    ws.column_dimensions["A"].width = 5
+    ws.column_dimensions["B"].width = 35  # Họ tên (Lớn)
+    ws.column_dimensions["C"].width = 10  # Lớp
+    ws.column_dimensions["D"].width = 10  # Ngày sinh (Nhỏ)
+    ws.column_dimensions["E"].width = 10  # Giới tính
+    ws.column_dimensions["F"].width = 5  # SBD Prefix
+    ws.column_dimensions["G"].width = 8  # SBD Number
+    ws.column_dimensions["H"].width = 10  # Phòng thi
+    ws.column_dimensions["I"].width = 15  # Địa điểm
+    ws.column_dimensions["J"].width = 10  # Ghi chú
+
+    # 2. Merge Header SBD (Dòng 5, Cột F và G)
+    sbd_header_row = HEADER_ROW_COUNT
+    ws.merge_cells(
+        start_row=sbd_header_row, start_column=6, end_row=sbd_header_row, end_column=7
+    )
+    sbd_merged_cell = ws.cell(row=sbd_header_row, column=6)
+    sbd_merged_cell.value = "SBD"
+
+    # 3. Định dạng Border, Font, Alignment
     for row_num in range(HEADER_ROW_COUNT, max_row + 1):
         for col_index in range(1, data_cols_count + 1):
             cell = ws.cell(row=row_num, column=col_index)
@@ -139,19 +142,15 @@ def format_lop_roster(ws):
                 cell.alignment = CENTER_ALIGN
             else:
                 cell.font = DATA_FONT
-                # Căn giữa cho STT, Lớp, Giới tính, Phòng thi (1, 3, 5, 6)
-                if col_index in [1, 3, 5, 6]:
-                    cell.alignment = CENTER_ALIGN
-                # Căn trái cho Họ tên (2)
-                elif col_index == 2:
-                    cell.alignment = LEFT_ALIGN
-                # Căn giữa cho Ngày sinh (4)
-                elif col_index == 4:
-                    cell.alignment = CENTER_ALIGN
-                else:
-                    cell.alignment = LEFT_ALIGN  # Các cột còn lại
 
-    # Định dạng tiêu đề
+                # Căn giữa cho: STT(1), Lớp(3), Ngày sinh(4), Giới tính(5), SBD PFX(6), SBD NUM(7), Phòng thi(8), Địa điểm(9)
+                if col_index in [1, 3, 4, 5, 6, 7, 8, 9]:
+                    cell.alignment = CENTER_ALIGN
+                # Căn trái cho Họ tên (2) và Ghi chú (10)
+                else:
+                    cell.alignment = LEFT_ALIGN
+
+    # 4. Định dạng tiêu đề
     for row_num in [1, 2, 3, 4]:
         ws.merge_cells(
             start_row=row_num,

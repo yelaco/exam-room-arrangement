@@ -8,7 +8,7 @@ from collections import defaultdict
 
 # --- Cấu hình ---
 INPUT_FOLDER = "./classes"
-OUTPUT_FOLDER = "./tmp"  # ĐÃ THAY ĐỔI: Thư mục tạm thời
+OUTPUT_FOLDER = "./tmp"  # Thư mục tạm thời
 EXCEL_ENGINE = "openpyxl"
 DATA_START_ROW_INDEX = 6
 MAX_CLASS_PER_ROOM = 3  # GIỚI HẠN: Tối đa 3 học sinh cùng lớp trong 1 phòng
@@ -174,7 +174,7 @@ def allocate_students_with_constraint(students_list, all_seats, max_per_room):
 def arrange_seating(
     selected_grades: List[int], mixed: bool, folder: str = INPUT_FOLDER
 ):
-    # 🌟 THÊM: Tạo thư mục OUTPUT_FOLDER nếu chưa tồn tại
+    # THÊM: Tạo thư mục OUTPUT_FOLDER nếu chưa tồn tại
     if not os.path.exists(OUTPUT_FOLDER):
         os.makedirs(OUTPUT_FOLDER)
         print(f"Đã tạo thư mục tạm: {OUTPUT_FOLDER}")
@@ -254,6 +254,7 @@ def arrange_seating(
     master_roster.sort_values(by=["ExamRoom", "SortKey"], inplace=True)
     master_roster.reset_index(drop=True, inplace=True)
 
+    # Đảm bảo SBD bắt đầu từ 0001
     master_roster["SBD_Number"] = master_roster.index + 1
 
     master_roster["SBD_Number_Str"] = master_roster["SBD_Number"].apply(
@@ -271,7 +272,7 @@ def arrange_seating(
 
     master_roster["Phòng thi"] = master_roster["ExamRoom"].map(room_map)
 
-    # 🌟 FIX: Bỏ tiền tố "LỚP " ở hàng dữ liệu
+    # FIX: Bỏ tiền tố "LỚP " ở hàng dữ liệu
     master_roster["Địa điểm"] = master_roster["ExamRoom"]
     master_roster["Ghi chú"] = ""
 
@@ -293,7 +294,7 @@ def arrange_seating(
     grade_str = "-".join(map(str, selected_grades))
     mode_str = "mixed" if mixed else "separated"
 
-    # 🌟 THAY ĐỔI: Sử dụng OUTPUT_FOLDER
+    # SỬ DỤNG OUTPUT_FOLDER
     output_theo_phong(
         master_roster.copy(),
         os.path.join(
@@ -303,7 +304,7 @@ def arrange_seating(
         unique_room_names,
         room_map,
     )
-    # 🌟 THAY ĐỔI: Sử dụng OUTPUT_FOLDER
+    # SỬ DỤNG OUTPUT_FOLDER
     output_theo_lop_split(master_roster.copy(), selected_grades, mode_str)
 
     print(
@@ -409,18 +410,18 @@ def output_theo_phong(master_roster, output_file, room_names, room_map):
 def output_theo_lop_split(master_roster, selected_grades, mode_str):
     """Tạo nhiều file Excel, mỗi file chứa các lớp của một khối duy nhất, CÓ sheet Tổng kết."""
 
-    # Định nghĩa thứ tự cột output (Không bao gồm SBD)
+    # Định nghĩa thứ tự cột output để chèn SBD sau Giới tính
     final_output_cols = [
         "STT",
         "Họ tên",
         "Lớp",
         "Ngày sinh",
         "Giới tính",
+        "SBD_Prefix",  # NEW
+        "SBD_Number_Str",  # NEW
         "Phòng thi",
         "Địa điểm",
         "Ghi chú",
-        "Extra1",
-        "Extra2",
     ]
 
     df_temp = master_roster.copy()
@@ -428,15 +429,13 @@ def output_theo_lop_split(master_roster, selected_grades, mode_str):
     df_temp.rename(columns={"OriginalRoom": "Lớp"}, inplace=True)
 
     df_temp["Phòng thi"] = df_temp["Phòng thi"].astype(str)
-    df_temp["Extra1"] = ""
-    df_temp["Extra2"] = ""
 
     students_by_grade = {
         grade: df_temp[df_temp["Grade"] == grade].copy() for grade in selected_grades
     }
 
     for grade, grade_df in students_by_grade.items():
-        # 🌟 THAY ĐỔI: Sử dụng OUTPUT_FOLDER
+        # SỬ DỤNG OUTPUT_FOLDER
         output_file = os.path.join(
             OUTPUT_FOLDER, f"Danh_sach_phong_thi_theo_lop_Khoi_{grade}_{mode_str}.xlsx"
         )
@@ -456,7 +455,7 @@ def output_theo_lop_split(master_roster, selected_grades, mode_str):
 
                 class_df["STT"] = range(1, len(class_df) + 1)
 
-                # Tiêu đề cột: 10 cột, không có SBD
+                # Tiêu đề cột để bao gồm SBD (2 cột)
                 header_lines = [
                     ["UBND PHƯỜNG PHÚ DIỄN"],
                     ["TRƯỜNG THCS PHÚC DIỄN"],
@@ -468,15 +467,15 @@ def output_theo_lop_split(master_roster, selected_grades, mode_str):
                         "Lớp",
                         "Ngày sinh",
                         "Giới tính",
+                        "SBD",  # Tiêu đề chung cho 2 cột SBD
+                        "",  # cột trống để SBD merge
                         "Phòng thi",
                         "Địa điểm",
                         "Ghi chú",
-                        "",
-                        "",  # 10 cột
                     ],
                 ]
 
-                # Chỉ xuất 10 cột đầu tiên (Không bao gồm SBD)
+                # Dữ liệu xuất ra có 10 cột
                 write_sheet_with_header(
                     writer, class_name, class_df, header_lines, final_output_cols
                 )
@@ -511,10 +510,72 @@ def write_sheet_with_header(writer, sheet_name, df, header_lines, data_cols):
     )
 
 
+# --- Hàm Input mới ---
+def get_user_input_options():
+    selected_grades = []
+    ALLOWED_GRADES = {6, 7, 8, 9}
+
+    print("\n--- Nhập Khối Lớp Cần Sắp Xếp (6, 7, 8, 9) ---")
+    print("Nhập từng khối lớp. Nhấn Enter (trống) để kết thúc.")
+
+    while True:
+        try:
+            grade_input = input(
+                f"Nhập khối lớp (Đã chọn: {sorted(selected_grades)}): "
+            ).strip()
+
+            if not grade_input:
+                if not selected_grades:
+                    print("LỖI: Vui lòng nhập ít nhất một khối lớp (6, 7, 8, hoặc 9).")
+                    continue
+                break
+
+            grade = int(grade_input)
+
+            # 🌟 Giới hạn khối lớp
+            if grade in ALLOWED_GRADES:
+                if grade not in selected_grades:
+                    selected_grades.append(grade)
+                else:
+                    print(f"Khối {grade} đã được chọn.")
+            else:
+                print(
+                    f"LỖI: Khối lớp không hợp lệ. Vui lòng chọn trong: {sorted(list(ALLOWED_GRADES))}."
+                )
+
+        except ValueError:
+            print("LỖI: Đầu vào không phải là số.")
+
+    selected_grades.sort()
+
+    print("\n--- Chọn Chế Độ Sắp Xếp ---")
+    while True:
+        mixed_input = (
+            input(
+                "Trộn học sinh khác khối trong cùng phòng thi? (mixed/separated) [Y/n]: "
+            )
+            .strip()
+            .upper()
+        )
+        if mixed_input == "Y" or mixed_input == "":
+            mixed_mode = True
+            break
+        elif mixed_input == "N":
+            mixed_mode = False
+            break
+        else:
+            print("LỖI: Vui lòng nhập Y (hoặc Enter) cho Trộn, hoặc N cho Tách biệt.")
+
+    print(
+        f"\n> Cấu hình đã chọn: Khối lớp {selected_grades}, Chế độ: {'Trộn' if mixed_mode else 'Tách biệt'}"
+    )
+    return selected_grades, mixed_mode
+
+
 # --- Ví dụ Sử dụng ---
-
 if __name__ == "__main__":
-    print("\n--- Chạy Sắp xếp Phòng thi ---")
+    print("\n--- Khởi động Chương trình Sắp xếp Phòng thi ---")
 
-    # VÍ DỤ: Trộn học sinh khối 8 và 9, giới hạn tối đa 3 học sinh cùng lớp trong 1 phòng.
-    arrange_seating(selected_grades=[6, 7, 8, 9], mixed=True)
+    selected_grades, mixed_mode = get_user_input_options()
+
+    arrange_seating(selected_grades=selected_grades, mixed=mixed_mode)
