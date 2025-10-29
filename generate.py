@@ -12,6 +12,11 @@ OUTPUT_FOLDER = "./tmp"  # Thư mục tạm thời
 EXCEL_ENGINE = "openpyxl"
 DATA_START_ROW_INDEX = 6
 MAX_CLASS_PER_ROOM = 3  # GIỚI HẠN: Tối đa 3 học sinh cùng lớp trong 1 phòng
+
+# 🌟 NEW CONSTRAINT: Giới hạn tỷ lệ của một khối trong phòng (chỉ ở chế độ mixed)
+# Ngăn 1 phòng bị chiếm đa số (ví dụ: 80%) bởi 1 khối lớp
+MAX_GRADE_PROPORTION = 0.6  # Tối đa 60%
+
 COL_INDICES = {
     "Họ tên": 2,
     "Ngày sinh": 3,
@@ -125,34 +130,50 @@ def generate_summary_crosstab(master_roster_input):
     return df_summary
 
 
-# --- LOGIC PHÂN BỔ CÓ RÀNG BUỘC (Không đổi) ---
+# --- LOGIC PHÂN BỔ CÓ RÀNG BUỘC (Đã cập nhật) ---
 
 
-def allocate_students_with_constraint(students_list, all_seats, max_per_room):
-    """Phân bổ học sinh vào ghế, ưu tiên giữ lớp/phòng <= MAX_PER_ROOM."""
+def allocate_students_with_constraint(
+    students_list,
+    all_seats,
+    max_per_class,
+    # 🌟 Tham số mới
+    room_capacities,
+    max_grade_proportion,
+    is_mixed_mode,
+):
+    """
+    Phân bổ học sinh vào ghế.
+    Ưu tiên 1: Ràng buộc theo Lớp (max_per_class)
+    Ưu tiên 2: Ràng buộc theo Khối (max_grade_proportion) (chỉ ở chế độ mixed)
+    """
 
     final_assignments = []
-
     students_list_copy = students_list.copy()
     random.shuffle(students_list_copy)
 
     room_class_counts = defaultdict(int)
+    room_grade_counts = defaultdict(int)  # 🌟 Bộ đếm mới
     student_indices = list(range(len(students_list_copy)))
 
     for room_name in all_seats:
         assigned_student_index = -1
 
-        compliant_candidates = []
+        # 🌟 Xác định giới hạn Khối cho phòng này (nếu mixed)
+        max_grade_in_this_room = 999
+        if is_mixed_mode:
+            room_cap = room_capacities.get(room_name, 30)  # Lấy sức chứa
+            max_grade_in_this_room = int(room_cap * max_grade_proportion) + 1
 
+        # --- BƯỚC 1: Lọc các học sinh OK về LỚP (Ưu tiên 1) ---
+        class_compliant_candidates = []
         for student_index in student_indices:
             class_name = students_list_copy[student_index]["OriginalRoom"]
-            if room_class_counts[(room_name, class_name)] < max_per_room:
-                compliant_candidates.append(student_index)
+            if room_class_counts[(room_name, class_name)] < max_per_class:
+                class_compliant_candidates.append(student_index)
 
-        if compliant_candidates:
-            assigned_student_index = random.choice(compliant_candidates)
-
-        else:
+        # --- BƯỚC 2: Xử lý nếu không có ai OK về LỚP (logic cũ) ---
+        if not class_compliant_candidates:
             min_violation_count = float("inf")
             violation_candidates = []
 
@@ -168,20 +189,48 @@ def allocate_students_with_constraint(students_list, all_seats, max_per_room):
 
             if violation_candidates:
                 assigned_student_index = random.choice(violation_candidates)
-
             else:
-                break
+                break  # Không còn học sinh
 
+        # --- BƯỚC 3: Lọc các học sinh OK về KHỐI (Ưu tiên 2) ---
+        else:
+            grade_compliant_candidates = []
+
+            # Nếu không phải mixed, bỏ qua bước lọc khối
+            if not is_mixed_mode:
+                grade_compliant_candidates = class_compliant_candidates.copy()
+
+            # Nếu là mixed, lọc theo khối
+            else:
+                for student_index in class_compliant_candidates:
+                    grade = students_list_copy[student_index]["Grade"]
+                    if room_grade_counts[(room_name, grade)] < max_grade_in_this_room:
+                        grade_compliant_candidates.append(student_index)
+
+            # --- BƯỚC 4: Chọn học sinh ---
+            if grade_compliant_candidates:
+                # Ưu tiên chọn người OK cả 2
+                assigned_student_index = random.choice(grade_compliant_candidates)
+            else:
+                # Nếu không ai OK về Khối, vi phạm ràng buộc Khối
+                # (Nhưng vẫn tôn trọng ràng buộc Lớp)
+                assigned_student_index = random.choice(class_compliant_candidates)
+
+        # --- BƯỚC 5: Gán học sinh ---
         if assigned_student_index != -1:
             index_to_pop = student_indices.index(assigned_student_index)
             student_indices.pop(index_to_pop)
 
             student = students_list_copy[assigned_student_index]
             class_name = student["OriginalRoom"]
+            grade = student["Grade"]  # 🌟 Lấy Khối
 
             student["ExamRoom"] = room_name
             final_assignments.append(student)
+
+            # Cập nhật cả hai bộ đếm
             room_class_counts[(room_name, class_name)] += 1
+            room_grade_counts[(room_name, grade)] += 1  # 🌟 Cập nhật
 
     return final_assignments
 
@@ -205,6 +254,7 @@ def arrange_seating(
 
     room_files.sort(key=lambda x: (-x[0], os.path.basename(x[1]).lower()))
 
+    # 🌟 Cần room_capacities cho logic phân bổ mới
     room_capacities = {}
     for file in room_files:
         try:
@@ -222,7 +272,7 @@ def arrange_seating(
     if not room_names:
         raise ValueError("Không tìm thấy phòng thi nào hợp lệ.")
 
-    # 2. XỬ LÝ PHÂN BỔ (Không đổi)
+    # 2. XỬ LÝ PHÂN BỔ (Đã cập nhật)
     if not mixed:
         final_assignments = []
         for grade in selected_grades:
@@ -242,8 +292,14 @@ def arrange_seating(
             if not grade_seats:
                 continue
 
+            # 🌟 Gọi hàm phân bổ (is_mixed_mode=False)
             assignments = allocate_students_with_constraint(
-                grade_students, grade_seats, MAX_CLASS_PER_ROOM
+                grade_students,
+                grade_seats,
+                MAX_CLASS_PER_ROOM,
+                room_capacities,
+                MAX_GRADE_PROPORTION,
+                is_mixed_mode=False,
             )
             final_assignments.extend(assignments)
 
@@ -256,8 +312,17 @@ def arrange_seating(
             for _ in range(room_capacities.get(room_name, 0)):
                 all_seats.append(room_name)
 
+        # 🌟 Xáo trộn danh sách TẤT CẢ các ghế (giữ nguyên)
+        random.shuffle(all_seats)
+
+        # 🌟 Gọi hàm phân bổ (is_mixed_mode=True)
         final_assignments = allocate_students_with_constraint(
-            all_students_list, all_seats, MAX_CLASS_PER_ROOM
+            all_students_list,
+            all_seats,
+            MAX_CLASS_PER_ROOM,
+            room_capacities,
+            MAX_GRADE_PROPORTION,
+            is_mixed_mode=True,
         )
 
     # 3. Hoàn thiện Danh sách Tổng
@@ -268,7 +333,6 @@ def arrange_seating(
 
     # BƯỚC 3A: Sắp xếp sơ bộ bằng tên (cho mục đích giữ trật tự tên trong phòng)
     master_roster["SortKey"] = master_roster["Họ tên"].apply(get_sort_key)
-    # master_roster.sort_values(by=["ExamRoom", "SortKey"], inplace=True) # **ĐÃ BỎ**
     master_roster.reset_index(drop=True, inplace=True)
 
     # BƯỚC 3B: Gán số phòng thi (Phòng 1, Phòng 2, ...)
@@ -288,7 +352,7 @@ def arrange_seating(
     master_roster["Ghi chú"] = ""
 
     # BƯỚC 3C: Sắp xếp theo số Phòng thi và theo Tên (SortKey)
-    # Đây là TRẬT TỰ CUỐI CÙNG cho SBD
+    # Đây là TRẬT TỰ CUỐI CÙNG cho SBD (Không đổi)
     master_roster.sort_values(by=["Phòng thi", "SortKey"], inplace=True)
     master_roster.reset_index(drop=True, inplace=True)
 
