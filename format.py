@@ -1,14 +1,15 @@
 import os
 import shutil
 from glob import glob
+from pathlib import Path
 from openpyxl import load_workbook
 from openpyxl.styles import Font, Border, Side, Alignment, PatternFill
 from openpyxl.utils import get_column_letter
 from datetime import datetime
 
 # --- Cấu hình ---
-INPUT_FOLDER_TEMP = "./tmp"
-OUTPUT_BASE_DIR = "./output"
+INPUT_FOLDER_TEMP = str(Path(".") / "tmp")
+OUTPUT_BASE_DIR = str(Path(".") / "output")
 FILE_PATTERN = "Danh_sach_phong_thi_*.xlsx"
 
 # --- Định nghĩa Styles ---
@@ -227,10 +228,12 @@ def format_summary_sheet(ws):
 def format_and_save_excel(input_file_path, output_dir):
     """Định dạng một file Excel và lưu vào thư mục output_dir."""
 
-    if not os.path.exists(output_dir):
-        os.makedirs(output_dir)
+    # Ensure cross-platform path handling
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
 
-    output_file_path = os.path.join(output_dir, os.path.basename(input_file_path))
+    input_file_path = Path(input_file_path)
+    output_file_path = output_dir / input_file_path.name
 
     try:
         wb = load_workbook(input_file_path)
@@ -246,7 +249,7 @@ def format_and_save_excel(input_file_path, output_dir):
                 format_lop_roster(ws)
 
         wb.save(output_file_path)
-        print(f"✅ Đã định dạng và lưu: {os.path.basename(output_file_path)}")
+        print(f"✅ Đã định dạng và lưu: {output_file_path.name}")
 
     except Exception as e:
         print(f"❌ LỖI XỬ LÝ file {input_file_path}: {e}")
@@ -257,23 +260,27 @@ if __name__ == "__main__":
 
     # 🌟 BƯỚC 1: Tạo thư mục đầu ra với timestamp
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    OUTPUT_FOLDER_FINAL = os.path.join(OUTPUT_BASE_DIR, timestamp)
+    OUTPUT_FOLDER_FINAL = Path(OUTPUT_BASE_DIR) / timestamp
 
     print(f"Thư mục đầu ra cuối cùng: {OUTPUT_FOLDER_FINAL}")
 
-    output_files = glob(os.path.join(INPUT_FOLDER_TEMP, FILE_PATTERN))
+    # Use pathlib for cross-platform glob pattern
+    temp_folder = Path(INPUT_FOLDER_TEMP)
+    output_files = list(temp_folder.glob(FILE_PATTERN))
 
     if not output_files:
         print(
             f"❌ KHÔNG tìm thấy file Excel nào trong thư mục tạm '{INPUT_FOLDER_TEMP}'."
         )
     else:
-        for file in output_files:
-            format_and_save_excel(file, OUTPUT_FOLDER_FINAL)
+        for file_path in output_files:
+            format_and_save_excel(str(file_path), str(OUTPUT_FOLDER_FINAL))
 
         # 🌟 BƯỚC 2: Xóa thư mục tạm thời
         try:
-            shutil.rmtree(INPUT_FOLDER_TEMP)
-            print(f"\n🗑️ Đã xóa thư mục tạm thời: {INPUT_FOLDER_TEMP}")
+            temp_folder = Path(INPUT_FOLDER_TEMP)
+            if temp_folder.exists():
+                shutil.rmtree(str(temp_folder))
+                print(f"\n🗑️ Đã xóa thư mục tạm thời: {INPUT_FOLDER_TEMP}")
         except OSError as e:
             print(f"❌ Lỗi khi xóa thư mục tạm thời {INPUT_FOLDER_TEMP}: {e}")

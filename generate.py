@@ -3,12 +3,13 @@ import random
 import os
 import re
 from glob import glob
+from pathlib import Path
 from typing import List
 from collections import defaultdict
 
 # --- Cấu hình ---
-INPUT_FOLDER = "./classes"
-OUTPUT_FOLDER = "./tmp"  # Thư mục tạm thời
+INPUT_FOLDER = str(Path(".") / "classes")
+OUTPUT_FOLDER = str(Path(".") / "tmp")  # Thư mục tạm thời
 EXCEL_ENGINE = "openpyxl"
 DATA_START_ROW_INDEX = 6
 MAX_CLASS_PER_ROOM = 3  # GIỚI HẠN: Tối đa 3 học sinh cùng lớp trong 1 phòng
@@ -28,8 +29,8 @@ COL_INDICES = {
 
 def detect_grade(file_name):
     """Trích xuất khối lớp từ tên file."""
-    base_name = os.path.basename(file_name)
-    name_without_ext = os.path.splitext(base_name)[0]
+    file_path = Path(file_name)
+    name_without_ext = file_path.stem
     match = re.match(r"(\d+)", name_without_ext)
     return int(match.group(1)) if match else None
 
@@ -62,13 +63,14 @@ def natural_sort_key(s):
 def load_students(selected_grades: List[int], folder: str):
     """Tải học sinh bằng cách sử dụng vị trí cột cố định."""
     students = []
-    files = glob(os.path.join(folder, "*.xlsx"))
+    folder_path = Path(folder)
+    files = list(folder_path.glob("*.xlsx"))
 
     for file_path in files:
-        grade = detect_grade(file_path)
+        grade = detect_grade(str(file_path))
         if grade not in selected_grades:
             continue
-        class_name = os.path.splitext(os.path.basename(file_path))[0]
+        class_name = file_path.stem
 
         try:
             df_full = pd.read_excel(file_path, sheet_name=0, header=None)
@@ -239,20 +241,21 @@ def arrange_seating(
     selected_grades: List[int], mixed: bool, folder: str = INPUT_FOLDER
 ):
     # THÊM: Tạo thư mục OUTPUT_FOLDER nếu chưa tồn tại
-    if not os.path.exists(OUTPUT_FOLDER):
-        os.makedirs(OUTPUT_FOLDER)
-        print(f"Đã tạo thư mục tạm: {OUTPUT_FOLDER}")
+    output_path = Path(OUTPUT_FOLDER)
+    output_path.mkdir(parents=True, exist_ok=True)
+    print(f"Đã tạo thư mục tạm: {OUTPUT_FOLDER}")
 
     all_students = load_students(selected_grades, folder)
 
-    files = glob(os.path.join(folder, "*.xlsx"))
+    folder_path = Path(folder)
+    files = list(folder_path.glob("*.xlsx"))
     room_files = []
     for f in files:
-        grade = detect_grade(f)
+        grade = detect_grade(str(f))
         if grade in selected_grades:
-            room_files.append((grade, f))
+            room_files.append((grade, str(f)))
 
-    room_files.sort(key=lambda x: (-x[0], os.path.basename(x[1]).lower()))
+    room_files.sort(key=lambda x: (-x[0], Path(x[1]).name.lower()))
 
     # 🌟 Cần room_capacities cho logic phân bổ mới
     room_capacities = {}
@@ -264,7 +267,7 @@ def arrange_seating(
                     how="all", subset=[COL_INDICES["Họ tên"]]
                 )
             )
-            room_capacities[os.path.splitext(os.path.basename(file[1]))[0]] = capacity
+            room_capacities[Path(file[1]).stem] = capacity
         except Exception:
             continue
     room_names = [r for r in room_capacities.keys() if room_capacities[r] > 0]
@@ -384,10 +387,7 @@ def arrange_seating(
     # SỬ DỤNG OUTPUT_FOLDER
     output_theo_phong(
         master_roster.copy(),
-        os.path.join(
-            OUTPUT_FOLDER,
-            f"Danh_sach_phong_thi_theo_phong_Grade_{grade_str}_{mode_str}_max{MAX_CLASS_PER_ROOM}.xlsx",
-        ),
+        str(Path(OUTPUT_FOLDER) / f"Danh_sach_phong_thi_theo_phong_Grade_{grade_str}_{mode_str}_max{MAX_CLASS_PER_ROOM}.xlsx"),
         unique_room_names_sorted,  # Dùng danh sách đã sắp xếp tự nhiên
         room_map,
     )
@@ -526,9 +526,7 @@ def output_theo_lop_split(master_roster, selected_grades, mode_str):
 
     for grade, grade_df in students_by_grade.items():
         # SỬ DỤNG OUTPUT_FOLDER
-        output_file = os.path.join(
-            OUTPUT_FOLDER, f"Danh_sach_phong_thi_theo_lop_Khoi_{grade}_{mode_str}.xlsx"
-        )
+        output_file = str(Path(OUTPUT_FOLDER) / f"Danh_sach_phong_thi_theo_lop_Khoi_{grade}_{mode_str}.xlsx")
         unique_class_names = sorted(list(grade_df["Lớp"].unique()))
 
         with pd.ExcelWriter(output_file, engine=EXCEL_ENGINE) as writer:
